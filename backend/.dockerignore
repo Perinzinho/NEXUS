@@ -3,7 +3,7 @@
 .vs/
 **/.vs/
 tests/
-**/storage/
+src/Nexus.Api/storage/
 *.user
 *.suo
 *.log
