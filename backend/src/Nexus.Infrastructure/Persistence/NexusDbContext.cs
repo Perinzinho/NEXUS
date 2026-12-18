@@ -36,6 +36,21 @@ public class NexusDbContext : DbContext, INexusDbContext
     public DbSet<OAuthState> OAuthStates => Set<OAuthState>();
     public DbSet<Recommendation> Recommendations => Set<Recommendation>();
 
+    // ---------- NEXUS Video Engine ----------
+    public DbSet<VideoProvider> VideoProviders => Set<VideoProvider>();
+    public DbSet<ProviderModel> ProviderModels => Set<ProviderModel>();
+    public DbSet<ProviderConfiguration> ProviderConfigurations => Set<ProviderConfiguration>();
+    public DbSet<VideoProduction> VideoProductions => Set<VideoProduction>();
+    public DbSet<VideoScene> VideoScenes => Set<VideoScene>();
+    public DbSet<VideoGenerationTask> VideoGenerationTasks => Set<VideoGenerationTask>();
+    public DbSet<VideoGenerationAttempt> VideoGenerationAttempts => Set<VideoGenerationAttempt>();
+    public DbSet<GeneratedAsset> GeneratedAssets => Set<GeneratedAsset>();
+    public DbSet<VideoStoryboard> VideoStoryboards => Set<VideoStoryboard>();
+    public DbSet<VideoTemplate> VideoTemplates => Set<VideoTemplate>();
+    public DbSet<VideoQualityReport> VideoQualityReports => Set<VideoQualityReport>();
+    public DbSet<ProviderCost> ProviderCosts => Set<ProviderCost>();
+    public DbSet<ProductionBudget> ProductionBudgets => Set<ProductionBudget>();
+
     public void ClearChangeTracker() => ChangeTracker.Clear();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -395,6 +410,207 @@ public class NexusDbContext : DbContext, INexusDbContext
             e.Property(x => x.Basis).HasMaxLength(800);
             e.Property(x => x.Source).HasMaxLength(40).IsRequired();
             e.HasIndex(x => x.CreatedAt);
+        });
+
+        // ---------- NEXUS Video Engine ----------
+        b.Entity<VideoProvider>(e =>
+        {
+            e.ToTable("video_providers");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.Property(x => x.GenerationType).HasMaxLength(32).IsRequired();
+            e.HasIndex(x => x.Kind);
+            e.HasIndex(x => x.IsEnabled);
+        });
+
+        b.Entity<ProviderModel>(e =>
+        {
+            e.ToTable("provider_models");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ModelId).HasMaxLength(120).IsRequired();
+            e.Property(x => x.DisplayName).HasMaxLength(160);
+            e.Property(x => x.PriceUnit).HasMaxLength(32);
+            e.Property(x => x.SupportedAspectRatiosJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.CapabilitiesJson).HasColumnType("jsonb").IsRequired();
+            e.HasOne(x => x.VideoProvider).WithMany(p => p.Models).HasForeignKey(x => x.VideoProviderId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.VideoProviderId, x.ModelId }).IsUnique();
+        });
+
+        b.Entity<ProviderConfiguration>(e =>
+        {
+            e.ToTable("provider_configurations");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ConfigKey).HasMaxLength(120).IsRequired();
+            e.Property(x => x.EncryptedValue).HasMaxLength(4000);
+            e.HasOne(x => x.VideoProvider).WithMany(p => p.Configurations).HasForeignKey(x => x.VideoProviderId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.VideoProviderId, x.ConfigKey }).IsUnique();
+        });
+
+        b.Entity<VideoProduction>(e =>
+        {
+            e.ToTable("video_productions");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ReferenceCode).HasMaxLength(40).IsRequired();
+            e.Property(x => x.TopicHint).HasMaxLength(300);
+            e.Property(x => x.ErrorMessage).HasMaxLength(2500);
+            e.Property(x => x.FailedStep).HasMaxLength(60);
+            e.Property(x => x.Mode).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.Property(x => x.VisualStyle).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.Property(x => x.TotalCostUsd).HasPrecision(14, 6);
+            e.HasOne(x => x.Production).WithOne().HasForeignKey<VideoProduction>(x => x.ProductionId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.ReferenceCode).IsUnique();
+            e.HasIndex(x => x.ProductionId).IsUnique();
+            e.HasIndex(x => x.Status);
+        });
+
+        b.Entity<VideoScene>(e =>
+        {
+            e.ToTable("video_scenes");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.NarrationExcerpt).IsRequired();
+            e.Property(x => x.VisualDescription).HasMaxLength(1200);
+            e.Property(x => x.ImagePrompt).HasMaxLength(2500);
+            e.Property(x => x.VideoPrompt).HasMaxLength(2500);
+            e.Property(x => x.CameraMovement).HasMaxLength(32);
+            e.Property(x => x.Transition).HasMaxLength(32);
+            e.Property(x => x.EffectsJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.RecommendedProvider).HasMaxLength(120);
+            e.Property(x => x.UsedProvider).HasMaxLength(120);
+            e.Property(x => x.UsedModel).HasMaxLength(160);
+            e.Property(x => x.ResultFileRelativePath).HasMaxLength(600);
+            e.Property(x => x.LastError).HasMaxLength(2000);
+            e.Property(x => x.CostUsd).HasPrecision(14, 6);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.Property(x => x.VisualStyle).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.HasOne(x => x.VideoProduction).WithMany(p => p.Scenes).HasForeignKey(x => x.VideoProductionId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.VideoProductionId, x.Number }).IsUnique();
+            e.HasIndex(x => x.Status);
+        });
+
+        b.Entity<VideoGenerationTask>(e =>
+        {
+            e.ToTable("video_generation_tasks");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ProviderName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ModelId).HasMaxLength(160);
+            e.Property(x => x.TaskType).HasMaxLength(64).IsRequired();
+            e.Property(x => x.RequestJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.ExternalTaskId).HasMaxLength(200);
+            e.Property(x => x.ErrorMessage).HasMaxLength(2000);
+            e.Property(x => x.ResultFileRelativePath).HasMaxLength(600);
+            e.Property(x => x.ResultUrl).HasMaxLength(800);
+            e.Property(x => x.CostUsd).HasPrecision(14, 6);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.Property(x => x.FallbackFromProvider).HasMaxLength(120);
+            e.HasOne(x => x.VideoProduction).WithMany(p => p.Tasks).HasForeignKey(x => x.VideoProductionId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.VideoScene).WithMany(s => s.Tasks).HasForeignKey(x => x.VideoSceneId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => x.Status);
+            e.HasIndex(x => x.NextRetryAt);
+            e.HasIndex(x => x.ExternalTaskId);
+        });
+
+        b.Entity<VideoGenerationAttempt>(e =>
+        {
+            e.ToTable("video_generation_attempts");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ProviderName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ModelId).HasMaxLength(160);
+            e.Property(x => x.ErrorMessage).HasMaxLength(2000);
+            e.Property(x => x.ResultFileRelativePath).HasMaxLength(600);
+            e.Property(x => x.ResponseSummary).HasMaxLength(2000).IsRequired();
+            e.Property(x => x.CostUsd).HasPrecision(14, 6);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.HasOne(x => x.VideoGenerationTask).WithMany(t => t.Attempts).HasForeignKey(x => x.VideoGenerationTaskId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.VideoGenerationTaskId, x.AttemptNumber }).IsUnique();
+        });
+
+        b.Entity<GeneratedAsset>(e =>
+        {
+            e.ToTable("generated_assets");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.FileName).HasMaxLength(260).IsRequired();
+            e.Property(x => x.RelativePath).HasMaxLength(600).IsRequired();
+            e.Property(x => x.MimeType).HasMaxLength(120);
+            e.Property(x => x.Provider).HasMaxLength(80);
+            e.Property(x => x.Model).HasMaxLength(160);
+            e.Property(x => x.License).HasMaxLength(300);
+            e.Property(x => x.CopyrightNote).HasMaxLength(600);
+            e.Property(x => x.Sha256).HasMaxLength(64);
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.HasOne(x => x.VideoProduction).WithMany(p => p.Assets).HasForeignKey(x => x.VideoProductionId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.VideoScene).WithMany().HasForeignKey(x => x.VideoSceneId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => x.VideoProductionId);
+            e.HasIndex(x => x.Kind);
+        });
+
+        b.Entity<VideoStoryboard>(e =>
+        {
+            e.ToTable("video_storyboards");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Title).HasMaxLength(220).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(2000);
+            e.Property(x => x.NotesJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.VisualStyle).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.HasOne(x => x.VideoProduction).WithOne(p => p.Storyboard).HasForeignKey<VideoStoryboard>(x => x.VideoProductionId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.VideoProductionId).IsUnique();
+        });
+
+        b.Entity<VideoTemplate>(e =>
+        {
+            e.ToTable("video_templates");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(1000);
+            e.Property(x => x.ConfigJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.VisualStyle).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.HasIndex(x => x.IsDefault);
+            e.HasIndex(x => x.IsEnabled);
+        });
+
+        b.Entity<VideoQualityReport>(e =>
+        {
+            e.ToTable("video_quality_reports");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Summary).HasMaxLength(1000);
+            e.Property(x => x.DetailsJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.RemediationStep).HasMaxLength(60);
+            e.Property(x => x.MinScore).HasPrecision(3, 0);
+            e.HasOne(x => x.VideoProduction).WithMany(p => p.QualityReports).HasForeignKey(x => x.VideoProductionId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.VideoScene).WithMany().HasForeignKey(x => x.VideoSceneId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => x.VideoProductionId);
+            e.HasIndex(x => x.Passed);
+        });
+
+        b.Entity<ProviderCost>(e =>
+        {
+            e.ToTable("provider_costs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Provider).HasMaxLength(80).IsRequired();
+            e.Property(x => x.Model).HasMaxLength(160);
+            e.Property(x => x.Category).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(600);
+            e.Property(x => x.Unit).HasMaxLength(40);
+            e.Property(x => x.Quantity).HasPrecision(16, 4);
+            e.Property(x => x.UnitCostUsd).HasPrecision(16, 8);
+            e.Property(x => x.AmountUsd).HasPrecision(14, 6);
+            e.HasOne(x => x.VideoProduction).WithMany(p => p.Costs).HasForeignKey(x => x.VideoProductionId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.VideoProductionId);
+            e.HasIndex(x => x.Provider);
+            e.HasIndex(x => x.CreatedAt);
+        });
+
+        b.Entity<ProductionBudget>(e =>
+        {
+            e.ToTable("production_budgets");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.DailyLimitUsd).HasPrecision(14, 6);
+            e.Property(x => x.MonthlyLimitUsd).HasPrecision(14, 6);
+            e.Property(x => x.PerVideoLimitUsd).HasPrecision(14, 6);
+            e.Property(x => x.PerProviderLimitUsd).HasPrecision(14, 6);
+            e.HasIndex(x => x.IsDefault);
         });
 
         // Nomes de colunas em snake_case para todo o modelo.

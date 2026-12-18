@@ -91,6 +91,11 @@ public sealed class ProviderEnvironment
     public string? TikTokRedirectUri => Get("TIKTOK_REDIRECT_URI");
     public string? PublicApiBaseUrl => Get("PUBLIC_API_BASE_URL");
 
+    // ---------- Vídeo (NEXUS Video Engine) ----------
+    public string? HeraApiKey => Get("HERA_API_KEY");
+    public string? KlingApiKey => Get("KLING_API_KEY");
+    public string? VeoApiKey => Get("VEO_API_KEY");
+
     // ---------- Segurança / app ----------
     public string? JwtSecret => Get("JWT_SECRET");
     public string? TokenEncryptionKey => Get("TOKEN_ENCRYPTION_KEY") ?? Get("JWT_SECRET");

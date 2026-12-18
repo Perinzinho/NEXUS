@@ -132,6 +132,7 @@ public class Scene
     public string Transition { get; set; } = "fade";
     public Guid? ImageAssetId { get; set; }
     public Guid? NarrationAssetId { get; set; }
+    public VisualStyle VisualStyle { get; set; } = VisualStyle.Cinematic;
     public SceneStatus Status { get; set; } = SceneStatus.Pending;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
