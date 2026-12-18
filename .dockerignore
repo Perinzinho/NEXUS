@@ -1,0 +1,63 @@
+# NEXUS — Docker build context (raiz do repositório)
+# Nunca versionar segredos nem artefatos de build locais.
+
+.git/
+.gitignore
+.env
+.env.local
+.env.*.local
+.neon
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Build do backend .NET
+**/bin/
+**/obj/
+*.user
+*.suo
+.vs/
+**/.vs/
+
+# Build do frontend
+frontend/dist/
+frontend/.vite/
+
+# Armazenamento local de mídia
+storage/
+**/storage/
+
+# Logs e artefatos temporários
+*.log
+logs/
+TestResults/
+coverage/
+*.trx
+
+# Sistema operacional / editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Testes (não necessários para publicar a API)
+backend/tests/
+
+# Documentação e scripts (não necessários na imagem)
+docs/
+scripts/
+n8n/
+neon.ts
+package-lock.json
+package.json
+README.md
+docker-compose.yml
+render.yaml
+
+# Dockerfiles de outros serviços
+frontend/Dockerfile
+frontend/.dockerignore
