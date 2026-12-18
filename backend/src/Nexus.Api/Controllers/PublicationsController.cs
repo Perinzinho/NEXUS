@@ -19,12 +19,14 @@ public sealed class PublicationsController : ControllerBase
     private readonly INexusDbContext _db;
     private readonly IClock _clock;
     private readonly PublishingService _publishing;
+    private readonly PublicationSchedulingService _scheduling;
 
-    public PublicationsController(INexusDbContext db, IClock clock, PublishingService publishing)
+    public PublicationsController(INexusDbContext db, IClock clock, PublishingService publishing, PublicationSchedulingService scheduling)
     {
         _db = db;
         _clock = clock;
         _publishing = publishing;
+        _scheduling = scheduling;
     }
 
     [HttpGet]
@@ -189,6 +191,52 @@ public sealed class PublicationsController : ControllerBase
         {
             message = publication.ScheduledAt is null ? "Agendamento removido; publicação voltará a ser processada imediatamente." : $"Publicação agendada para {publication.ScheduledAt:yyyy-MM-dd HH:mm} UTC.",
             status = publication.Status.ToString(), statusLabel = ProductionsController.PublicationStatusLabel(publication.Status), publication.ScheduledAt
+        });
+    }
+
+    /// <summary>Edita título e descrição de uma publicação pendente ou agendada.</summary>
+    [HttpPatch("{id:guid}")]
+    public async Task<IActionResult> Edit(Guid id, [FromBody] UpdatePublicationRequest request, CancellationToken ct)
+    {
+        var publication = await _db.Publications.FirstOrDefaultAsync(p => p.Id == id, ct) ?? throw new NotFoundException("Publicação não encontrada.");
+        if (publication.Status is PublicationStatus.Published or PublicationStatus.Uploading or PublicationStatus.Processing)
+            throw new ConflictException($"Não é possível editar uma publicação com status {ProductionsController.PublicationStatusLabel(publication.Status)}.");
+
+        if (!string.IsNullOrWhiteSpace(request.Title)) publication.Title = request.Title;
+        if (request.Description is not null) publication.Description = request.Description;
+        publication.UpdatedAt = _clock.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        return Ok(new
+        {
+            message = "Publicação atualizada.",
+            publication = new { publication.Id, publication.Title, publication.Description, publication.Status, publication.ScheduledAt }
+        });
+    }
+
+    /// <summary>Obtém as configurações de agendamento de um canal.</summary>
+    [HttpGet("schedule-settings/{channelId:guid}")]
+    public async Task<IActionResult> GetScheduleSettings(Guid channelId, CancellationToken ct)
+    {
+        var settings = await _scheduling.GetOrCreateSettingsAsync(channelId, ct);
+        return Ok(new
+        {
+            settings.Id, settings.ChannelId, settings.VideosPerDay, settings.PreferredHoursJson,
+            TimeZoneId = settings.TimeZone.Id, settings.AutoPublishEnabled, settings.CreatedAt, settings.UpdatedAt
+        });
+    }
+
+    /// <summary>Atualiza as configurações de agendamento de um canal.</summary>
+    [HttpPut("schedule-settings/{channelId:guid}")]
+    public async Task<IActionResult> UpdateScheduleSettings(Guid channelId, [FromBody] PublicationScheduleSettingsRequest request, CancellationToken ct)
+    {
+        await _scheduling.UpdateSettingsAsync(channelId, request.VideosPerDay, request.PreferredHoursJson, request.AutoPublishEnabled, ct);
+        var settings = await _scheduling.GetOrCreateSettingsAsync(channelId, ct);
+        return Ok(new
+        {
+            message = "Configurações de agendamento atualizadas.",
+            settings.Id, settings.ChannelId, settings.VideosPerDay, settings.PreferredHoursJson,
+            TimeZoneId = settings.TimeZone.Id, settings.AutoPublishEnabled, settings.CreatedAt, settings.UpdatedAt
         });
     }
 }

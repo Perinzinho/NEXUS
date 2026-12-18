@@ -104,7 +104,8 @@ public enum Platform
 {
     YouTubeShorts,
     InstagramReels,
-    TikTok
+    TikTok,
+    FacebookReels
 }
 
 public enum PublicationStatus
@@ -187,6 +188,7 @@ public static class DomainLabels
         Platform.YouTubeShorts => "YouTube Shorts",
         Platform.InstagramReels => "Instagram Reels",
         Platform.TikTok => "TikTok",
+        Platform.FacebookReels => "Facebook Reels",
         _ => platform.ToString()
     };
 

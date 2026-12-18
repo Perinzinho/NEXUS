@@ -50,6 +50,7 @@ public class NexusDbContext : DbContext, INexusDbContext
     public DbSet<VideoQualityReport> VideoQualityReports => Set<VideoQualityReport>();
     public DbSet<ProviderCost> ProviderCosts => Set<ProviderCost>();
     public DbSet<ProductionBudget> ProductionBudgets => Set<ProductionBudget>();
+    public DbSet<PublicationScheduleSettings> PublicationScheduleSettings => Set<PublicationScheduleSettings>();
 
     public void ClearChangeTracker() => ChangeTracker.Clear();
 

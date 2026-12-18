@@ -605,6 +605,161 @@ public sealed class TikTokPublisher : IPublisher
     }
 }
 
+/// <summary>
+/// Facebook Reels pela API oficial do Meta (Graph API).
+/// Requer app Meta aprovado, página do Facebook e URL pública HTTPS do vídeo.
+/// </summary>
+public sealed class FacebookPublisher : IPublisher
+{
+    private readonly IHttpClientFactory _httpFactory;
+    private readonly ProviderEnvironment _env;
+
+    public FacebookPublisher(IHttpClientFactory httpFactory, ProviderEnvironment env)
+    {
+        _httpFactory = httpFactory;
+        _env = env;
+    }
+
+    public string Name => "facebook";
+    public Platform Platform => Platform.FacebookReels;
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(_env.FacebookAppId) && !string.IsNullOrWhiteSpace(_env.FacebookAppSecret);
+    public IReadOnlyList<string> MissingConfiguration => IsConfigured ? [] : ["FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET"];
+    public string RedirectUri => _env.FacebookRedirectUri ?? $"{_env.PublicApiBaseUrl ?? "http://localhost:5080"}/api/accounts/oauth/facebook/callback";
+    private string GraphBase => $"https://graph.facebook.com/{_env.GetOrDefault("FACEBOOK_GRAPH_VERSION", "v23.0")}";
+
+    public string BuildAuthorizationUrl(string state, string redirectUri, string? codeVerifier)
+    {
+        var q = $"client_id={Uri.EscapeDataString(_env.FacebookAppId ?? "")}&redirect_uri={Uri.EscapeDataString(redirectUri)}&response_type=code&scope={Uri.EscapeDataString("pages_manage_posts,pages_read_engagement,instagram_basic,pages_show_list")}&state={Uri.EscapeDataString(state)}";
+        return $"https://www.facebook.com/{_env.GetOrDefault("FACEBOOK_GRAPH_VERSION", "v23.0")}/dialog/oauth?{q}";
+    }
+
+    public async Task<OAuthTokens> ExchangeCodeAsync(string code, string redirectUri, string? codeVerifier, CancellationToken ct)
+    {
+        var client = _httpFactory.CreateClient("oauth");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://graph.facebook.com/oauth/access_token")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["client_id"] = _env.FacebookAppId ?? "",
+                ["client_secret"] = _env.FacebookAppSecret ?? "",
+                ["grant_type"] = "authorization_code",
+                ["redirect_uri"] = redirectUri,
+                ["code"] = code
+            })
+        };
+        var body = await PublisherHttp.SendAsync(client, request, "Facebook OAuth", ct);
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        var accessToken = root.GetProperty("access_token").GetString() ?? string.Empty;
+        long expiresIn = root.TryGetProperty("expires_in", out var ei) ? ei.GetInt64() : 3600;
+
+        // Troca por token de longa duração quando disponível.
+        try
+        {
+            using var longReq = new HttpRequestMessage(HttpMethod.Get, $"https://graph.facebook.com/oauth/access_token?grant_type=fb_exchange_token&client_id={Uri.EscapeDataString(_env.FacebookAppId ?? "")}&client_secret={Uri.EscapeDataString(_env.FacebookAppSecret ?? "")}&fb_exchange_token={Uri.EscapeDataString(accessToken)}");
+            var longBody = await PublisherHttp.SendAsync(client, longReq, "Facebook OAuth", ct);
+            using var longDoc = JsonDocument.Parse(longBody);
+            if (longDoc.RootElement.TryGetProperty("access_token", out var lat) && lat.GetString() is { Length: > 0 } latValue)
+            {
+                accessToken = latValue;
+                if (longDoc.RootElement.TryGetProperty("expires_in", out var lei)) expiresIn = lei.GetInt64();
+            }
+        }
+        catch { /* mantém o token de curta duração */ }
+
+        // Lista páginas do usuário para obter o Page ID e nome da página.
+        string? pageId = null;
+        string? pageName = null;
+        try
+        {
+            using var pagesReq = new HttpRequestMessage(HttpMethod.Get, $"https://graph.facebook.com/me/accounts?fields=id,name&access_token={Uri.EscapeDataString(accessToken)}");
+            var pagesBody = await PublisherHttp.SendAsync(client, pagesReq, "Facebook", ct);
+            using var pagesDoc = JsonDocument.Parse(pagesBody);
+            var data = pagesDoc.RootElement.GetProperty("data");
+            if (data.GetArrayLength() > 0)
+            {
+                pageId = data[0].GetProperty("id").GetString();
+                pageName = data[0].TryGetProperty("name", out var pn) ? pn.GetString() : pageId;
+            }
+        }
+        catch { /* opcional */ }
+
+        return new OAuthTokens
+        {
+            AccessToken = accessToken,
+            ExpiresAt = DateTime.UtcNow.AddSeconds(Math.Max(300, expiresIn - 120)),
+            ExternalAccountId = pageId,
+            DisplayName = pageName ?? pageId
+        };
+    }
+
+    public Task<OAuthTokens?> RefreshAsync(string refreshToken, CancellationToken ct) => Task.FromResult<OAuthTokens?>(null);
+
+    public async Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct)
+    {
+        if (!IsConfigured) return PublishResult.Fail($"Facebook não configurado: {string.Join(", ", MissingConfiguration)}", retryable: false);
+        if (string.IsNullOrWhiteSpace(request.ExternalAccountId))
+            return PublishResult.Fail("Conta do Facebook sem identificador de página (Page ID).", retryable: false);
+        if (string.IsNullOrWhiteSpace(request.PublicVideoUrl))
+            return PublishResult.Fail("O Facebook exige uma URL pública HTTPS do vídeo. Configure FACEBOOK_VIDEO_URL_TEMPLATE (ex.: https://cdn.seudominio.com/nexus/{videoFile}).", retryable: false);
+
+        var client = _httpFactory.CreateClient("publish");
+        try
+        {
+            var caption = TextAnalysis.Truncate(request.Description, 2000);
+            using var createReq = new HttpRequestMessage(HttpMethod.Post, $"{GraphBase}/{request.ExternalAccountId}/video_reels")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["video_url"] = request.PublicVideoUrl,
+                    ["description"] = caption,
+                    ["access_token"] = request.AccessToken
+                })
+            };
+            var createBody = await PublisherHttp.SendAsync(client, createReq, "Facebook", ct);
+            using var createDoc = JsonDocument.Parse(createBody);
+            var reelId = createDoc.RootElement.TryGetProperty("id", out var rid) ? rid.GetString() ?? string.Empty : string.Empty;
+
+            var permalink = $"https://www.facebook.com/reel/{reelId}";
+            try
+            {
+                using var linkReq = new HttpRequestMessage(HttpMethod.Get, $"{GraphBase}/{reelId}?fields=permalink&access_token={Uri.EscapeDataString(request.AccessToken)}");
+                var linkBody = await PublisherHttp.SendAsync(client, linkReq, "Facebook", ct);
+                using var linkDoc = JsonDocument.Parse(linkBody);
+                if (linkDoc.RootElement.TryGetProperty("permalink", out var pl) && pl.GetString() is { Length: > 0 } plv) permalink = plv;
+            }
+            catch { /* usa URL padrão */ }
+
+            return PublishResult.Ok(reelId, permalink, TextAnalysis.Truncate(createBody, 800), 200);
+        }
+        catch (ExternalServiceException ex)
+        {
+            return PublishResult.Fail(ex.Message, ex.Retryable && ex.HttpStatus != 401 && ex.HttpStatus != 403, ex.HttpStatus);
+        }
+    }
+
+    public async Task<MetricsResult> GetMetricsAsync(string externalId, string accessToken, CancellationToken ct)
+    {
+        try
+        {
+            var client = _httpFactory.CreateClient("publish");
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{GraphBase}/{externalId}?fields=likes.summary(total_count),comments.summary(total_count),shares&access_token={Uri.EscapeDataString(accessToken)}");
+            var body = await PublisherHttp.SendAsync(client, req, "Facebook", ct);
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            long likes = root.TryGetProperty("likes", out var l) && l.TryGetProperty("summary", out var ls) ? ls.TryGetProperty("total_count", out var lc) ? lc.GetInt64() : 0 : 0;
+            long comments = root.TryGetProperty("comments", out var c) && c.TryGetProperty("summary", out var cs) ? cs.TryGetProperty("total_count", out var cc) ? cc.GetInt64() : 0 : 0;
+            long shares = root.TryGetProperty("shares", out var s) ? s.TryGetProperty("count", out var sc) ? sc.GetInt64() : 0 : 0;
+            return new MetricsResult { Success = true, Views = 0, Likes = likes, Comments = comments, Shares = shares, RawJson = TextAnalysis.Truncate(body, 2000) };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new MetricsResult { Success = false, Error = ex.Message };
+        }
+    }
+}
+
+/// <summary>Roteador de publicadores por plataforma.</summary>
 public sealed class PublisherRouter : IPublisherRouter
 {
     private readonly IReadOnlyDictionary<Platform, IPublisher> _publishers;

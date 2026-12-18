@@ -113,6 +113,7 @@ public static class DependencyInjection
         services.AddSingleton<IPublisher, YouTubePublisher>();
         services.AddSingleton<IPublisher, InstagramPublisher>();
         services.AddSingleton<IPublisher, TikTokPublisher>();
+        services.AddSingleton<IPublisher, FacebookPublisher>();
         services.AddSingleton<IPublisherRouter, PublisherRouter>();
 
         // ---------- Mídia (FFmpeg) ----------
@@ -162,6 +163,8 @@ public static class DependencyInjection
         services.AddScoped<VideoProductionService>();
         services.AddScoped<QualityControlService>();
         services.AddScoped<PublishingService>();
+        services.AddScoped<PublicationSchedulingService>();
+        services.AddHostedService<ScheduledPublicationWorker>();
         services.AddScoped<ProductionPipeline>();
         services.AddScoped<AnalyticsService>();
 

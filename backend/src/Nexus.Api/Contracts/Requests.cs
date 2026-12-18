@@ -51,3 +51,7 @@ public sealed record PauseRequest(string? Reason);
 
 // ---------- Publicações ----------
 public sealed record RetryPublicationRequest(int? ExtraAttempts);
+public sealed record UpdatePublicationRequest(string? Title, string? Description);
+
+// ---------- Agendamento ----------
+public sealed record PublicationScheduleSettingsRequest(int VideosPerDay, string PreferredHoursJson, bool AutoPublishEnabled);

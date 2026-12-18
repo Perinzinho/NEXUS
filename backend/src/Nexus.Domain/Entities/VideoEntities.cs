@@ -298,3 +298,20 @@ public class ProductionBudget
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>Configurações de agendamento de publicação por canal: frequência diária e horários preferenciais (fuso America/Sao_Paulo).</summary>
+public class PublicationScheduleSettings
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ChannelId { get; set; }
+    /// <summary>Vídeos por dia: 1, 2 ou 3.</summary>
+    public int VideosPerDay { get; set; } = 1;
+    /// <summary>Horários preferenciais em 24h (ex.: "09:00,14:00,18:00").</summary>
+    public string PreferredHoursJson { get; set; } = "09:00";
+    public TimeZoneInfo TimeZone { get; set; } = TimeZoneInfo.FindSystemTimeZoneById("E. South America Standard Time"); // America/Sao_Paulo
+    public bool AutoPublishEnabled { get; set; } = false;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    public Channel? Channel { get; set; }
+}

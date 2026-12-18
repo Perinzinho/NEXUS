@@ -46,6 +46,7 @@ public interface INexusDbContext
     DbSet<VideoQualityReport> VideoQualityReports { get; }
     DbSet<ProviderCost> ProviderCosts { get; }
     DbSet<ProductionBudget> ProductionBudgets { get; }
+    DbSet<PublicationScheduleSettings> PublicationScheduleSettings { get; }
     DatabaseFacade Database { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     void ClearChangeTracker();
