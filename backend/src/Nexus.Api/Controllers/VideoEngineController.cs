@@ -10,7 +10,7 @@ using Nexus.Infrastructure.Persistence;
 
 namespace Nexus.Api.Controllers;
 
-/// <summary>Endpoints do NEXUS Video Engine: produção, geração de cenas, qualidade e publicação de vídeos.</summary>
+/// <summary>Endpoints do NEXUS Video Engine: produção, geração de cenas, qualidade, composição e publicação de vídeos.</summary>
 [ApiController]
 [Route("api/video")]
 [Authorize]
@@ -22,6 +22,10 @@ public sealed class VideoEngineController : ControllerBase
     private readonly IVideoGenerationRouter _router;
     private readonly IStorageService _storage;
     private readonly IClock _clock;
+    private readonly VideoGenerationAgent _generationAgent;
+    private readonly VideoComposerAgent _composerAgent;
+    private readonly VideoQualityAgent _qualityAgent;
+    private readonly PublishingService _publishing;
 
     public VideoEngineController(
         INexusDbContext db,
@@ -29,7 +33,11 @@ public sealed class VideoEngineController : ControllerBase
         CostManager costManager,
         IVideoGenerationRouter router,
         IStorageService storage,
-        IClock clock)
+        IClock clock,
+        VideoGenerationAgent generationAgent,
+        VideoComposerAgent composerAgent,
+        VideoQualityAgent qualityAgent,
+        PublishingService publishing)
     {
         _db = db;
         _modelRouter = modelRouter;
@@ -37,6 +45,10 @@ public sealed class VideoEngineController : ControllerBase
         _router = router;
         _storage = storage;
         _clock = clock;
+        _generationAgent = generationAgent;
+        _composerAgent = composerAgent;
+        _qualityAgent = qualityAgent;
+        _publishing = publishing;
     }
 
     /// <summary>Lista provedores de vídeo cadastrados e seus status.</summary>
@@ -107,7 +119,7 @@ public sealed class VideoEngineController : ControllerBase
         _db.VideoStoryboards.Add(storyboard);
 
         // Cria cenas com base no roteiro (divide a narração em cenas)
-        var scenes = CreateScenesFromScript(script, storyboard.Id, videoProduction.Id, req.VisualStyle);
+        var scenes = CreateScenesFromScript(script, videoProduction.Id, req.VisualStyle);
         foreach (var scene in scenes)
             _db.VideoScenes.Add(scene);
 
@@ -126,11 +138,10 @@ public sealed class VideoEngineController : ControllerBase
         });
     }
 
-    private static List<VideoScene> CreateScenesFromScript(Script script, Guid storyboardId, Guid videoProductionId, VisualStyle visualStyle)
+    private static List<VideoScene> CreateScenesFromScript(Script script, Guid videoProductionId, VisualStyle visualStyle)
     {
         var scenes = new List<VideoScene>();
         var narrationParts = script.Narration.Split(new[] { ". ", "? ", "! ", "\n" }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var partIndex = 0;
         var cursor = 0.0;
         var sceneNumber = 1;
 
@@ -143,8 +154,8 @@ public sealed class VideoEngineController : ControllerBase
                 VideoProductionId = videoProductionId,
                 Number = sceneNumber++,
                 NarrationExcerpt = part.Trim(),
-                VisualDescription = $"Cena ilustrando: {TextAnalysis.Truncate(part, 200)}",
-                ImagePrompt = $"Vertical 9:16, {visualStyle.PtBr()}, {TextAnalysis.Truncate(part, 300)}",
+                VisualDescription = $"Cena ilustrando: {Nexus.Domain.TextAnalysis.Truncate(part, 200)}",
+            ImagePrompt = $"Vertical 9:16, {visualStyle.PtBr()}, {Nexus.Domain.TextAnalysis.Truncate(part, 300)}",
                 VideoPrompt = null, // será preenchido pelo Model Router
                 EstimatedDurationSeconds = duration,
                 StartSeconds = Math.Round(cursor, 2),
@@ -161,10 +172,186 @@ public sealed class VideoEngineController : ControllerBase
             };
             scenes.Add(scene);
             cursor += duration;
-            partIndex++;
         }
 
         return scenes;
+    }
+
+    /// <summary>Gera todas as cenas pendentes de uma produção usando o Model Router com fallback automático.</summary>
+    [HttpPost("productions/{id:guid}/generate-scenes")]
+    public async Task<IActionResult> GenerateScenes(Guid id, CancellationToken ct)
+    {
+        var vp = await _db.VideoProductions
+            .Include(p => p.Scenes)
+            .FirstOrDefaultAsync(p => p.Id == id, ct)
+            ?? throw new Nexus.Application.Common.NotFoundException("Produção de vídeo não encontrada.");
+
+        var pendingScenes = vp.Scenes.Where(s => s.Status != VideoGenerationStatus.Completed).ToList();
+        if (pendingScenes.Count == 0)
+            return Ok(new { message = "Todas as cenas já foram geradas.", sceneCount = 0 });
+
+        var results = new List<object>();
+        foreach (var scene in pendingScenes)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var result = await _generationAgent.GenerateSceneAsync(
+                vp.Id, scene.Id, "scene_video", scene.VisualStyle,
+                (int)scene.EstimatedDurationSeconds, vp.Width, vp.Height,
+                scene.MaxAttempts, vp.IsDemo, ct);
+
+            results.Add(new
+            {
+                sceneId = scene.Id,
+                sceneNumber = scene.Number,
+                success = result.Success,
+                provider = result.ProviderName,
+                model = result.ModelId,
+                fileRelativePath = result.FileRelativePath,
+                costUsd = result.CostUsd,
+                qualityScore = result.QualityScore,
+                qualityPassed = result.QualityPassed,
+                attempts = result.Attempts,
+                error = result.Error,
+                errorType = result.ErrorType
+            });
+
+            vp.TotalCostUsd += result.CostUsd;
+            vp.UpdatedAt = _clock.UtcNow;
+        }
+
+        vp.Status = vp.Scenes.All(s => s.Status == VideoGenerationStatus.Completed)
+            ? VideoGenerationStatus.Completed
+            : VideoGenerationStatus.Failed;
+        await _db.SaveChangesAsync(ct);
+
+        return Ok(new
+        {
+            productionId = vp.Id,
+            totalScenes = vp.Scenes.Count,
+            completedScenes = vp.Scenes.Count(s => s.Status == VideoGenerationStatus.Completed),
+            totalCostUsd = vp.TotalCostUsd,
+            results
+        });
+    }
+
+    /// <summary>Gera uma cena específica (dispara tarefa assíncrona via agente com fallback).</summary>
+    [HttpPost("scenes/{sceneId:guid}/generate")]
+    public async Task<IActionResult> GenerateScene(Guid sceneId, CancellationToken ct)
+    {
+        var scene = await _db.VideoScenes
+            .Include(s => s.VideoProduction)
+            .FirstOrDefaultAsync(s => s.Id == sceneId, ct)
+            ?? throw new Nexus.Application.Common.NotFoundException("Cena de vídeo não encontrada.");
+
+        if (scene.Status == VideoGenerationStatus.Processing)
+            return Conflict(new { message = "Cena já está sendo processada." });
+
+        var result = await _generationAgent.GenerateSceneAsync(
+            scene.VideoProductionId, sceneId, "scene_video", scene.VisualStyle,
+            (int)scene.EstimatedDurationSeconds, scene.VideoProduction.Width, scene.VideoProduction.Height,
+            scene.MaxAttempts, scene.IsDemo, ct);
+
+        return Ok(new
+        {
+            sceneId,
+            success = result.Success,
+            provider = result.ProviderName,
+            model = result.ModelId,
+            fileRelativePath = result.FileRelativePath,
+            costUsd = result.CostUsd,
+            qualityScore = result.QualityScore,
+            qualityPassed = result.QualityPassed,
+            attempts = result.Attempts,
+            error = result.Error,
+            errorType = result.ErrorType
+        });
+    }
+
+    /// <summary>Compõe o vídeo final usando FFmpeg (montagem de cenas, narração, música, legendas, transições).</summary>
+    [HttpPost("productions/{id:guid}/compose")]
+    public async Task<IActionResult> ComposeVideo(Guid id, CancellationToken ct)
+    {
+        var vp = await _db.VideoProductions
+            .Include(p => p.Scenes)
+            .FirstOrDefaultAsync(p => p.Id == id, ct)
+            ?? throw new Nexus.Application.Common.NotFoundException("Produção de vídeo não encontrada.");
+
+        if (vp.Scenes.All(s => s.Status != VideoGenerationStatus.Completed))
+            return BadRequest(new { message = "Nem todas as cenas foram geradas. Gere as cenas antes de compor." });
+
+        var outputFileName = $"{vp.ReferenceCode}-final.mp4";
+        var outputAbsolutePath = _storage.GetAbsolutePath($"outputs/{outputFileName}");
+        var workDirectory = _storage.GetAbsolutePath($"work/{vp.Id}");
+
+        var outputPath = await _composerAgent.ComposeVideoAsync(
+            vp.Id, outputAbsolutePath, workDirectory,
+            vp.Width, vp.Height, vp.Fps, vp.IsDemo, ct);
+
+        // Registra o ativo final
+        var fileInfo = new System.IO.FileInfo(outputPath);
+        var asset = new GeneratedAsset
+        {
+            VideoProductionId = vp.Id,
+            Kind = GeneratedAssetKind.CompositeVideo,
+            FileName = outputFileName,
+            RelativePath = $"outputs/{outputFileName}",
+            MimeType = "video/mp4",
+            SizeBytes = fileInfo.Length,
+            Width = vp.Width,
+            Height = vp.Height,
+            DurationSeconds = vp.Scenes.Sum(s => s.EstimatedDurationSeconds),
+            Provider = "ffmpeg",
+            IsDemo = vp.IsDemo,
+            CreatedAt = _clock.UtcNow
+        };
+        _db.GeneratedAssets.Add(asset);
+
+        vp.Status = VideoGenerationStatus.Completed;
+        vp.CompletedAt = _clock.UtcNow;
+        vp.UpdatedAt = _clock.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        return Ok(new
+        {
+            productionId = vp.Id,
+            outputFile = $"outputs/{outputFileName}",
+            outputAbsolutePath,
+            sizeBytes = fileInfo.Length,
+            durationSeconds = asset.DurationSeconds,
+            status = vp.Status
+        });
+    }
+
+    /// <summary>Executa controle de qualidade no vídeo final de uma produção.</summary>
+    [HttpPost("productions/{id:guid}/quality-check")]
+    public async Task<IActionResult> QualityCheck(Guid id, [FromQuery] int minScore = 70, CancellationToken ct = default)
+    {
+        var vp = await _db.VideoProductions
+            .Include(p => p.Scenes)
+            .FirstOrDefaultAsync(p => p.Id == id, ct)
+            ?? throw new Nexus.Application.Common.NotFoundException("Produção de vídeo não encontrada.");
+
+        var finalAsset = await _db.GeneratedAssets
+            .FirstOrDefaultAsync(a => a.VideoProductionId == vp.Id && a.Kind == GeneratedAssetKind.CompositeVideo, ct)
+            ?? throw new Nexus.Application.Common.NotFoundException("Vídeo composto não encontrado. Compõe o vídeo antes do QC.");
+
+        var absolutePath = _storage.GetAbsolutePath(finalAsset.RelativePath);
+        var narrationText = string.Join(" ", vp.Scenes.Select(s => s.NarrationExcerpt).Where(s => !string.IsNullOrWhiteSpace(s)));
+        var visualDescription = string.Join(" ", vp.Scenes.Select(s => s.VisualDescription).Where(s => !string.IsNullOrWhiteSpace(s)));
+
+        var report = await _qualityAgent.EvaluateVideoAsync(vp.Id, null, null, null, minScore, ct);
+
+        return Ok(new
+        {
+            productionId = vp.Id,
+            score = report.Score,
+            passed = report.Passed,
+            minScore = report.MinScore,
+            summary = report.Summary,
+            checks = report.FailedChecks,
+            remediationStep = report.RemediationStep
+        });
     }
 
     /// <summary>Obtém o status detalhado de uma produção de vídeo.</summary>
@@ -176,6 +363,7 @@ public sealed class VideoEngineController : ControllerBase
             .Include(p => p.Tasks)
             .Include(p => p.QualityReports)
             .Include(p => p.Costs)
+            .Include(p => p.Assets)
             .FirstOrDefaultAsync(p => p.Id == id, ct)
             ?? throw new Nexus.Application.Common.NotFoundException("Produção de vídeo não encontrada.");
 
@@ -252,6 +440,21 @@ public sealed class VideoEngineController : ControllerBase
                 q.RemediationStep,
                 q.CreatedAt
             }),
+            assets = vp.Assets.Select(a => new
+            {
+                a.Id,
+                a.Kind,
+                a.FileName,
+                a.RelativePath,
+                a.MimeType,
+                a.SizeBytes,
+                a.Width,
+                a.Height,
+                a.DurationSeconds,
+                a.Provider,
+                a.IsDemo,
+                a.CreatedAt
+            }),
             totalCostUsd = vp.Costs.Sum(c => c.AmountUsd)
         });
     }
@@ -318,41 +521,6 @@ public sealed class VideoEngineController : ControllerBase
             dailyLimitUsd = dailyLimit,
             canSpend = dailyLimit > 0 ? spentToday < dailyLimit : true
         });
-    }
-
-    /// <summary>Inicia a geração de uma cena específica (dispara tarefa assíncrona).</summary>
-    [HttpPost("scenes/{sceneId:guid}/generate")]
-    public async Task<IActionResult> GenerateScene(Guid sceneId, CancellationToken ct)
-    {
-        var scene = await _db.VideoScenes
-            .Include(s => s.VideoProduction)
-            .FirstOrDefaultAsync(s => s.Id == sceneId, ct)
-            ?? throw new Nexus.Application.Common.NotFoundException("Cena de vídeo não encontrada.");
-
-        if (scene.Status == VideoGenerationStatus.Processing)
-            return Conflict(new { message = "Cena já está sendo processada." });
-
-        scene.Status = VideoGenerationStatus.Processing;
-        scene.UpdatedAt = _clock.UtcNow;
-        await _db.SaveChangesAsync(ct);
-
-        var task = new VideoGenerationTask
-        {
-            VideoProductionId = scene.VideoProductionId,
-            VideoSceneId = sceneId,
-            ProviderName = string.Empty,
-            ModelId = string.Empty,
-            TaskType = "scene_video",
-            RequestJson = "{}",
-            Status = VideoGenerationStatus.Pending,
-            IsDemo = scene.IsDemo,
-            CreatedAt = _clock.UtcNow,
-            UpdatedAt = _clock.UtcNow
-        };
-        _db.VideoGenerationTasks.Add(task);
-        await _db.SaveChangesAsync(ct);
-
-        return Ok(new { taskId = task.Id, sceneId, status = "pending" });
     }
 
     /// <summary>Obtém o status de uma tarefa de geração.</summary>
