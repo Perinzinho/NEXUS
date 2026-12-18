@@ -1,0 +1,71 @@
+# NEXUS — API + dashboard + worker(s) de mídia.
+# NÃO há serviço de banco de dados aqui: o NEXUS usa exclusivamente Neon PostgreSQL.
+# As URLs do Neon vêm de .env (copie de .env.example):
+#   DATABASE_URL          -> pooled   (tráfego da aplicação)
+#   DATABASE_URL_UNPOOLED -> direta   (migrações EF Core)
+#
+# Uso:
+#   copy .env.example .env   (Windows)  |  cp .env.example .env  (Linux/macOS)
+#   edite .env com as URLs do Neon e segredos fortes
+#   docker compose up --build -d
+#
+# Acesso local:
+#   Dashboard: http://localhost:5173   (nginx -> /api -> api:8080)
+#   API:       http://localhost:5080   (mapeada apenas em 127.0.0.1)
+#
+# Observação: o build das imagens não foi executado no ambiente onde o projeto foi
+# gerado (sem daemon Docker disponível). Valide `docker compose build` no seu host.
+
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: nexus-api:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      STORAGE_ROOT: /app/storage
+      FFMPEG_PATH: /usr/bin/ffmpeg
+      FFPROBE_PATH: /usr/bin/ffprobe
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:5080}
+      # Rede do Compose: o navegador fala com o nginx em :5173 e ele faz proxy de /api.
+      SKIP_MIGRATIONS: ${SKIP_MIGRATIONS:-false}
+    ports:
+      - "127.0.0.1:5080:8080"
+    volumes:
+      - nexus_storage:/app/storage
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+    image: nexus-web:local
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5173:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  nexus_storage:
+    name: nexus_storage

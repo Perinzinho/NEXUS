@@ -1,0 +1,113 @@
+{
+  "name": "NEXUS - Producao demo agendada",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "nexus-schedule",
+      "name": "A cada 6 horas",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NEXUS_API_BASE_URL }}/api/auth/login",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"email\": \"{{ $env.NEXUS_ADMIN_EMAIL }}\",\n  \"password\": \"{{ $env.NEXUS_ADMIN_PASSWORD }}\"\n}",
+        "options": {}
+      },
+      "id": "nexus-login",
+      "name": "Login",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.NEXUS_API_BASE_URL }}/api/productions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Login').item.json.token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"isDemo\": true,\n  \"topicHint\": \"Misterios da historia: producao automatica n8n\",\n  \"idempotencyKey\": \"n8n-{{ $now.toFormat('yyyyLLddHHmm') }}\"\n}",
+        "options": {}
+      },
+      "id": "nexus-create-demo",
+      "name": "Criar producao demo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## NEXUS\n\nWorkflow opcional: cria uma producao **demo** (sem custo, sem publicacao externa) a cada 6 horas.\n\nVariaveis de ambiente no n8n:\n- NEXUS_API_BASE_URL\n- NEXUS_ADMIN_EMAIL\n- NEXUS_ADMIN_PASSWORD\n\nValide o workflow antes de usar em producao.",
+        "height": 240,
+        "width": 320
+      },
+      "id": "nexus-note",
+      "name": "Nota",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        220
+      ]
+    }
+  ],
+  "connections": {
+    "A cada 6 horas": {
+      "main": [
+        [
+          {
+            "node": "Login",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Login": {
+      "main": [
+        [
+          {
+            "node": "Criar producao demo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

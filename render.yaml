@@ -1,0 +1,78 @@
+# render.yaml — NEXUS API (ASP.NET Core .NET 10) no Render via Docker + Neon PostgreSQL.
+#
+# Como usar:
+# 1. No Render, crie um "Web Service" conectando este repositório GitHub.
+# 2. Selecione "Dockerfile" como ambiente (Render detecta este render.yaml).
+# 3. Configure as variáveis de ambiente no painel do Render (Environment Variables):
+#    - Obrigatórias: DATABASE_URL, ConnectionStrings__DefaultConnection (ou apenas uma delas),
+#      DATABASE_URL_UNPOOLED, JWT_SECRET (>=32 chars), TOKEN_ENCRYPTION_KEY (>=16 chars),
+#      ADMIN_EMAIL, ADMIN_PASSWORD, FRONTEND_URL (URL pública do seu frontend).
+#    - Opcional: SKIP_MIGRATIONS (false por padrão), WORKERS_ENABLED, PUBLIC_API_BASE_URL,
+#      DATABASE_MAX_POOL_SIZE, WORKER_CONCURRENCY, WORKER_POLL_MS, STORAGE_ROOT=/app/storage.
+# 4. Nunca insira a connection string do Neon aqui; cadastre-a no painel do Render.
+# 5. Configure o "Health Check Path" como /health (já definido abaixo) ou no painel do serviço.
+#
+# O banco (Neon) é externo: não há serviço de banco neste arquivo.
+# O storage de mídia (/app/storage) é efêmero no Render; anexe um Disk persistente
+# (painel do serviço → Disks) se precisar preservar vídeos/imagens entre reinícios.
+
+services:
+  - type: web
+    name: nexus-api
+    env: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    # Plano: "free" (suspeita após inatividade) ou "starter" (recomendado para produção/workers).
+    plan: starter
+    region: oregon  # ajuste para a região mais próxima do seu frontend/Neon
+    autoDeploy: true
+    # Endpoint de saúde do Render (GET /health). Não expõe segredos.
+    healthCheckPath: /health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: DOTNET_RUNNING_IN_CONTAINER
+        value: true
+      - key: SKIP_MIGRATIONS
+        value: false
+      - key: WORKERS_ENABLED
+        value: true
+      - key: STORAGE_ROOT
+        value: /app/storage
+      - key: FFMPEG_PATH
+        value: /usr/bin/ffmpeg
+      - key: FFPROBE_PATH
+        value: /usr/bin/ffprobe
+      - key: SUBTITLE_FONT
+        value: DejaVu Sans
+      # Origem(ões) do dashboard liberadas no CORS. Ajuste para o domínio real do frontend.
+      # Ex.: https://nexus.seudominio.com  (várias, separadas por vírgula)
+      - key: FRONTEND_URL
+        value: https://localhost:5173
+      - key: PUBLIC_API_BASE_URL
+        sync: false
+      # Banco de dados Neon — configure no painel do Render (NUNCA versionar):
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: ConnectionStrings__DefaultConnection
+        sync: false
+      - key: DATABASE_MAX_POOL_SIZE
+        value: 20
+      # Segurança — configure no painel do Render (NUNCA versionar):
+      - key: JWT_SECRET
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        value: Administrador
+    # Exemplo de disco persistente para /app/storage (plano pago). Descomente e ajuste se necessário.
+    # disk:
+    #   name: nexus-storage
+    #   mountPath: /app/storage
+    #   sizeGB: 10
