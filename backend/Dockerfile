@@ -2,21 +2,21 @@
 # NEXUS API — ASP.NET Core (.NET 10) + FFmpeg + FFprobe
 # Banco: Neon PostgreSQL externo (nenhum banco neste container).
 # Implantação no Render: a porta é informada pela variável PORT e a API escuta em 0.0.0.0:${PORT}.
-# Contexto de build: raiz do repositório (caminhos COPY referenciam backend/).
+# Contexto de build: ./backend (caminhos COPY relativos a backend/).
 
 # ---------- build ----------
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # Restauração em camada separada para aproveitar cache do Docker.
-COPY backend/Directory.Build.props ./
-COPY backend/src/Nexus.Domain/Nexus.Domain.csproj src/Nexus.Domain/
-COPY backend/src/Nexus.Application/Nexus.Application.csproj src/Nexus.Application/
-COPY backend/src/Nexus.Infrastructure/Nexus.Infrastructure.csproj src/Nexus.Infrastructure/
-COPY backend/src/Nexus.Api/Nexus.Api.csproj src/Nexus.Api/
+COPY Directory.Build.props ./
+COPY src/Nexus.Domain/Nexus.Domain.csproj src/Nexus.Domain/
+COPY src/Nexus.Application/Nexus.Application.csproj src/Nexus.Application/
+COPY src/Nexus.Infrastructure/Nexus.Infrastructure.csproj src/Nexus.Infrastructure/
+COPY src/Nexus.Api/Nexus.Api.csproj src/Nexus.Api/
 RUN dotnet restore src/Nexus.Api/Nexus.Api.csproj
 
-COPY backend/src ./src
+COPY src ./src
 RUN dotnet publish src/Nexus.Api/Nexus.Api.csproj -c Release -o /app/publish --no-restore /p:UseAppHost=false
 
 # ---------- runtime ----------
