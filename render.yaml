@@ -20,8 +20,7 @@ services:
   - type: web
     name: nexus-api
     env: docker
-    dockerContext: ./backend
-    dockerfilePath: Dockerfile
+    dockerfilePath: ./backend/Dockerfile
     # Plano: "free" (suspeita após inatividade) ou "starter" (recomendado para produção/workers).
     plan: starter
     region: oregon  # ajuste para a região mais próxima do seu frontend/Neon
